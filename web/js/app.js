@@ -1,23 +1,18 @@
 // 화면 로직. 신호·점수 계산은 모두 engine.js 에 위임한다.
-import { scanAll, evaluate, detectionsOf, DEFAULT_PARAMS, mergeParams } from './engine.js';
-import { universeFromLatest, universeFromShards, expandSeries, chartRows, passesFilter } from './data.js';
+import { scanAll, evaluate, detectionsOf } from './engine.js';
+import { chartRows, passesFilter } from './data.js';
+import { createStore } from './store.js';
+import { esc, fin, fmtInt, fmtSigned, changeCell, badgesOf } from './format.js';
+import { loadParams, saveParams, defaultParams, buildParamForm, syncParamForm, readParamInput } from './params.js';
 import { drawStockChart, MA_COLORS } from './chart.js';
 import { initBacktest } from './backtest-ui.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fin = Number.isFinite;
-const fmtInt = (n) => (fin(n) ? Math.round(n).toLocaleString('ko-KR') : '–');
-const fmtSigned = (n, d = 2) => (fin(n) ? `${n > 0 ? '+' : ''}${n.toFixed(d)}` : '–');
-const clone = (o) => JSON.parse(JSON.stringify(o));
-const LS_KEY = 'krx-baseline-params-v1';
 const MAX_ROWS = 300;
 
 const state = {
-  meta: null, latest: null, full: null, loadingFull: null,
-  shardCache: new Map(), seriesCache: new Map(),
-  params: clone(DEFAULT_PARAMS),
+  params: defaultParams(),
   dateIdx: 0,
   result: null,
   selected: null,
@@ -27,116 +22,18 @@ const state = {
   token: 0,
 };
 
-// ── 파라미터 저장·폼 ───────────────────────────────────────────────────
-function loadParams() {
-  try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (raw) state.params = mergeParams(JSON.parse(raw));
-  } catch { /* 저장소 없음/손상: 기본값 사용 */ }
-}
-function saveParams() {
-  try { localStorage.setItem(LS_KEY, JSON.stringify(state.params)); } catch { /* 무시 */ }
-}
-
-const PARAM_GROUPS = [
-  { title: '신호 사용', items: [
-    ['signals.A', 'A 기준선 돌파·이탈', 'bool'], ['signals.B', 'B 기준선 간 크로스', 'bool'],
-    ['signals.C', 'C 기울기 전환', 'bool'], ['signals.D', 'D 지지·저항', 'bool'],
-    ['signals.E', 'E 배열 (상태)', 'bool'], ['signals.F', 'F 기울기 (상태)', 'bool'],
-    ['signals.G', 'G 이격도 배지', 'bool'],
-  ] },
-  { title: 'A 돌파 가중치', items: [
-    ['weights.20', '20일선', 'num', 0.1], ['weights.60', '60일선', 'num', 0.1],
-    ['weights.120', '120일선', 'num', 0.1], ['weights.240', '240일선', 'num', 0.1],
-  ] },
-  { title: 'B 크로스 점수', items: [
-    ['crossPoints.20/60', '20/60', 'num', 0.1], ['crossPoints.60/120', '60/120', 'num', 0.1],
-    ['crossPoints.120/240', '120/240', 'num', 0.1],
-  ] },
-  { title: '임계값', items: [
-    ['buf', '돌파 버퍼 (%)', 'num', 0.1, 100], ['ratioThreshold', '거래량 배율 기준 (배)', 'num', 0.1],
-    ['kLow', '거래량 부족 시 계수', 'num', 0.1], ['supportTol', '지지 허용폭 (%)', 'num', 0.1, 100],
-    ['hot', '과열 이격도', 'num', 1], ['cold', '침체 이격도', 'num', 1],
-    ['threshold', '탐지 임계 |S|', 'num', 0.1], ['strong', '강 등급 임계 |S|', 'num', 0.1],
-  ] },
-];
-
-const getPath = (o, path) => path.split('.').reduce((a, k) => a?.[k], o);
-function setPath(o, path, v) {
-  const keys = path.split('.');
-  const last = keys.pop();
-  keys.reduce((a, k) => a[k], o)[last] = v;
-}
-
-function buildParamForm() {
-  const form = $('#params-form');
-  form.innerHTML = PARAM_GROUPS.map((g) => `
-    <div class="pgroup"><h4>${esc(g.title)}</h4>${g.items.map(([path, label, type, step, factor]) => {
-      const id = `p-${path.replace(/[^\w]/g, '_')}`;
-      return type === 'bool'
-        ? `<div class="prow"><label for="${id}">${esc(label)}</label><input type="checkbox" id="${id}" data-path="${path}"></div>`
-        : `<div class="prow"><label for="${id}">${esc(label)}</label><input type="number" id="${id}" data-path="${path}" step="${step}" data-factor="${factor || 1}"></div>`;
-    }).join('')}</div>`).join('');
-  syncParamForm();
-}
-function syncParamForm() {
-  for (const el of $$('#params-form [data-path]')) {
-    const v = getPath(state.params, el.dataset.path);
-    if (el.type === 'checkbox') el.checked = v !== false;
-    else el.value = String(+(v * Number(el.dataset.factor)).toFixed(4));
-  }
-}
+// ── 파라미터 폼 · 데이터 스토어 (공유 모듈) ─────────────────────────────
+const paramForm = () => $('#params-form');
 function onParamInput(e) {
-  const el = e.target.closest('[data-path]');
-  if (!el) return;
-  if (el.type === 'checkbox') setPath(state.params, el.dataset.path, el.checked);
-  else {
-    const n = parseFloat(el.value);
-    if (!fin(n)) return;
-    setPath(state.params, el.dataset.path, n / Number(el.dataset.factor));
-  }
-  saveParams();
+  if (!readParamInput(e, state.params)) return;
+  saveParams(state.params);
   scheduleRecompute();
 }
-
-// ── 데이터 로딩 ────────────────────────────────────────────────────────
-async function fetchJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
-  return res.json();
-}
-function getShard(i) {
-  if (!state.shardCache.has(i)) {
-    const p = fetchJson(`data/series/shard-${String(i).padStart(3, '0')}.json`);
-    p.catch(() => state.shardCache.delete(i));
-    state.shardCache.set(i, p);
-  }
-  return state.shardCache.get(i);
-}
-function ensureFull() {
-  if (state.full) return Promise.resolve();
-  if (!state.loadingFull) {
-    state.loadingFull = (async () => {
-      const n = state.meta.shards;
-      const shards = [];
-      for (let i = 0; i < n; i++) {
-        setStatus(`과거 기준일 계산을 위해 전체 이력을 불러오는 중… (${i}/${n})`);
-        shards.push(await getShard(i));
-      }
-      state.full = universeFromShards(state.meta, shards);
-      clearStatus();
-    })().finally(() => { state.loadingFull = null; });
-  }
-  return state.loadingFull;
-}
-async function getSeries(code) {
-  if (!state.seriesCache.has(code)) {
-    const st = state.meta.stocks.find((s) => s.code === code);
-    const shard = await getShard(st.shard);
-    state.seriesCache.set(code, expandSeries(shard.stocks[code], state.meta.nDays));
-  }
-  return state.seriesCache.get(code);
-}
+const store = createStore({
+  base: 'data/',
+  onLoading: (i, n) => setStatus(`과거 기준일 계산을 위해 전체 이력을 불러오는 중… (${i}/${n})`),
+  onLoaded: () => clearStatus(),
+});
 
 // ── 상태 표시 ──────────────────────────────────────────────────────────
 function setStatus(msg, kind = '') {
@@ -155,11 +52,7 @@ function readFilters() {
     exPref: $('#ex-pref').checked, exEtf: $('#ex-etf').checked, exSpac: $('#ex-spac').checked,
   };
 }
-function currentUniverse() {
-  if (state.full) return { items: state.full.items, t: state.dateIdx };
-  if (state.dateIdx === state.meta.nDays - 1) return { items: state.latest.items, t: state.latest.t };
-  return null;
-}
+const currentUniverse = () => store.universeFor(state.dateIdx);
 
 let recomputeTimer = 0;
 let backtest = null;
@@ -174,7 +67,7 @@ async function recompute() {
   const tok = ++state.token;
   let u = currentUniverse();
   if (!u) {
-    try { await ensureFull(); } catch (e) { showLoadError(e); return; }
+    try { await store.ensureFull(); } catch (e) { showLoadError(e); return; }
     if (tok !== state.token) return;
     u = currentUniverse();
   }
@@ -215,44 +108,6 @@ const COLS = [
   { key: 'grade', label: '등급', sort: (r) => (r.grade === '강' ? 2 : 1) },
   { key: 'badges', label: '근거' },
 ];
-
-function changeCell(p) {
-  if (!fin(p)) return '<span class="c-flat">–</span>';
-  if (p > 0) return `<span class="c-up">▲ ${p.toFixed(2)}%</span>`;
-  if (p < 0) return `<span class="c-down">▼ ${Math.abs(p).toFixed(2)}%</span>`;
-  return '<span class="c-flat">– 0.00%</span>';
-}
-
-function badgesOf(r) {
-  const chips = [];
-  const add = (txt, cls, title) => chips.push({ txt, cls, title });
-  for (const e of r.events) {
-    const pos = e.points > 0;
-    const L = e.key.slice(1);
-    let txt;
-    switch (e.key[0]) {
-      case 'A': txt = `${L}일선 ${pos ? '돌파' : '이탈'}`; break;
-      case 'B': txt = `${L} ${pos ? '골든' : '데드'}`; break;
-      case 'C': txt = `${L}일선 기울기 ${pos ? '↑' : '↓'}`; break;
-      case 'D': txt = `${L}일선 ${pos ? '지지' : '저항'}`; break;
-      default: txt = e.label;
-    }
-    add(txt, pos ? 'pos' : 'neg', e.label);
-  }
-  for (const s of r.states) {
-    if (!s.points) continue;
-    const pos = s.points > 0;
-    add(s.key === 'E' ? `${Math.abs(s.points) >= 1.99 ? (pos ? '완전 정배열' : '완전 역배열') : `배열 ${fmtSigned(s.points)}`}` : `기울기 ${pos ? '↑' : '↓'}`,
-      pos ? 'pos' : 'neg', s.label);
-  }
-  for (const w of r.warnings) {
-    if (w.startsWith('과열') || w.startsWith('침체')) add(w.slice(0, 2), 'warn', w);
-    else add(w.replace('일선', '선'), 'warn', w);
-  }
-  const shown = chips.slice(0, 5).map((c) => `<span class="chip ${c.cls}" title="${esc(c.title)}">${esc(c.txt)}</span>`);
-  if (chips.length > 5) shown.push(`<span class="chip" title="${esc(chips.slice(5).map((c) => c.title).join(' / '))}">+${chips.length - 5}</span>`);
-  return `<div class="badges">${shown.join('')}</div>`;
-}
 
 function renderList(dir) {
   const table = $(`table[data-list="${dir}"]`);
@@ -312,13 +167,13 @@ async function openStock(code) {
 
 async function renderDetail() {
   const code = state.selected;
-  const st = state.meta.stocks.find((s) => s.code === code);
+  const st = store.meta.stocks.find((s) => s.code === code);
   let series;
-  try { series = await getSeries(code); } catch (e) { $('#detail-head').innerHTML = `<span class="c-up">상세 데이터를 불러오지 못했습니다 (${esc(e.message)})</span>`; return; }
+  try { series = await store.getSeries(code); } catch (e) { $('#detail-head').innerHTML = `<span class="c-up">상세 데이터를 불러오지 못했습니다 (${esc(e.message)})</span>`; return; }
   if (code !== state.selected) return;
 
   const tg = state.dateIdx;
-  const dates = state.meta.dates;
+  const dates = store.meta.dates;
   const ev = evaluate(series, tg, state.params);
   if (state.chart) { state.chart.destroy(); state.chart = null; }
   if (!ev) {
@@ -366,14 +221,14 @@ async function renderDetail() {
 
 // ── 컨트롤 ─────────────────────────────────────────────────────────────
 function setDate(idx) {
-  const n = state.meta.nDays;
+  const n = store.meta.nDays;
   state.dateIdx = Math.min(n - 1, Math.max(0, idx));
   $('#date-slider').value = state.dateIdx;
-  $('#date-input').value = state.meta.dates[state.dateIdx];
+  $('#date-input').value = store.meta.dates[state.dateIdx];
   scheduleRecompute(true);
 }
 function dateToIdx(iso) {
-  const d = state.meta.dates;
+  const d = store.meta.dates;
   let lo = 0, hi = d.length - 1, ans = 0;
   while (lo <= hi) { const mid = (lo + hi) >> 1; if (d[mid] <= iso) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
   return ans;
@@ -394,8 +249,8 @@ function bindEvents() {
   for (const id of ['market', 'mcap-min', 'ex-pref', 'ex-etf', 'ex-spac']) $(`#${id}`).addEventListener('input', () => scheduleRecompute());
   $('#params-form').addEventListener('input', onParamInput);
   $('#params-reset').addEventListener('click', () => {
-    state.params = clone(DEFAULT_PARAMS);
-    saveParams(); syncParamForm(); scheduleRecompute();
+    state.params = defaultParams();
+    saveParams(state.params); syncParamForm(paramForm(), state.params); scheduleRecompute();
   });
   for (const input of $$('.search')) {
     input.addEventListener('input', () => { state.search[input.dataset.list] = input.value; renderList(input.dataset.list); });
@@ -425,17 +280,15 @@ function bindEvents() {
 
 // ── 시작 ───────────────────────────────────────────────────────────────
 async function init() {
-  loadParams();
-  buildParamForm();
+  state.params = loadParams();
+  buildParamForm(paramForm(), state.params);
   bindEvents();
   setStatus('데이터 불러오는 중…');
   try {
-    const [meta, latest] = await Promise.all([fetchJson('data/meta.json'), fetchJson('data/latest.json')]);
-    state.meta = meta;
-    state.latest = universeFromLatest(meta, latest);
+    await store.init();
   } catch (e) { showLoadError(e); $('#meta-line').textContent = '데이터를 불러오지 못했습니다.'; return; }
 
-  const m = state.meta;
+  const m = store.meta;
   $('#meta-line').textContent = `데이터 기준일 ${m.asOf} · 소스 ${m.source === 'mock' ? '모의 데이터(mock)' : m.source} · 버전 ${m.version} · 생성 ${m.generatedAt.replace('T', ' ').slice(0, 16)}`;
   if (m.source === 'mock') { const b = $('#source-badge'); b.hidden = false; b.textContent = '모의 데이터'; }
   const slider = $('#date-slider');

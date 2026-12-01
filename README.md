@@ -54,6 +54,9 @@ node scripts/bt_cli.mjs --hold 5      # 백테스트 결과·소요 시간 (콘�
 
 ## 로컬 확인 (화면)
 
+PC `http://localhost:8000/` · 모바일 `http://localhost:8000/m/` (폭 720px 이하는 자동으로 모바일 화면으로 이동, `?pc=1`로 PC 화면 고정)
+
+
 ```bash
 python -m http.server -d web 8000
 ```

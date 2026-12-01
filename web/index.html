@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <script>
+    // 좁은 화면(휴대폰)은 모바일 전용 페이지(m/)로 이동. ?pc=1 로 PC 화면을 고르면 이번 방문 동안 유지.
+    try {
+      if (/[?&]pc=1/.test(location.search)) sessionStorage.setItem('pc', '1');
+      else if (matchMedia('(max-width: 720px)').matches && sessionStorage.getItem('pc') !== '1') location.replace('m/' + location.hash);
+    } catch (e) { /* 저장소 없음: 이동하지 않음 */ }
+  </script>
   <title>KRX 기준선 탐지 PoC</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2327406b'/%3E%3Cpath d='M3 11l3-4 3 2 4-5' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
@@ -21,6 +28,7 @@
       <div class="hero-side">
         <div class="ribbon">기준선 PoC</div>
         <p class="meta" id="meta-line">데이터 불러오는 중…</p>
+        <a class="m-link" href="m/">📱 모바일 버전</a>
       </div>
       <span id="source-badge" class="badge-source" hidden></span>
     </div>

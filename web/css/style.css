@@ -373,3 +373,5 @@ table.bt { width: 100%; border-collapse: collapse; min-width: 720px; }
 @media (max-width: 720px) { .bt-cards { grid-template-columns: 1fr; } .bt-card .v { font-size: 26px; } }
 
 .bt-progress[hidden] { display: none; }
+
+.m-link { color: var(--gold-light); font-size: 12px; font-weight: 700; text-decoration: none; border-bottom: 1px dashed currentColor; }

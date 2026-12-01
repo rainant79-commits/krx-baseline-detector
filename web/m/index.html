@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#146560">
+  <title>KRX 기준선 탐지 · 모바일</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2327406b'/%3E%3Cpath d='M3 11l3-4 3 2 4-5' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="m.css">
+  <!-- 차트: TradingView Lightweight Charts (버전 고정) -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" defer></script>
+  <script type="module" src="m.js"></script>
+</head>
+<body class="m">
+  <header class="m-bar">
+    <div class="m-bar-top">
+      <div class="m-logo" aria-label="KRX 기준선 탐지"><span class="l-krx">KRX</span><span class="l-sig">탐지</span></div>
+      <span id="source-badge" class="badge-source" hidden></span>
+      <a class="m-pc" href="../index.html?pc=1">PC 버전</a>
+    </div>
+    <p class="meta" id="meta-line">데이터 불러오는 중…</p>
+    <div class="m-date">
+      <button type="button" id="date-prev" class="icon-btn" aria-label="이전 거래일">◀</button>
+      <input type="date" id="date-input" aria-label="기준일">
+      <button type="button" id="date-next" class="icon-btn" aria-label="다음 거래일">▶</button>
+    </div>
+    <input type="range" id="date-slider" min="0" max="0" value="0" aria-label="기준일 슬라이더">
+  </header>
+
+  <main id="m-main">
+    <div id="status" class="status" role="status" hidden></div>
+
+    <!-- 탐지 -->
+    <section id="tab-scan" class="m-tab" aria-label="탐지">
+      <div class="m-stats" id="summary">
+        <div class="stat up"><span class="k">상승 탐지</span><span class="v" id="s-up">–</span><span class="sub" id="s-up-sub"></span></div>
+        <div class="stat down"><span class="k">하락 탐지</span><span class="v" id="s-down">–</span><span class="sub" id="s-down-sub"></span></div>
+        <div class="stat" title="ADR = 상승 종목 수 ÷ 하락 종목 수 × 100"><span class="k">상승·하락 비율 (ADR)</span><span class="v" id="s-adr">–</span><span class="sub" id="s-adr-sub"></span></div>
+        <div class="stat hl"><span class="k">강 등급</span><span class="v" id="s-strong">–</span><span class="sub" id="s-strong-sub"></span></div>
+      </div>
+      <div class="m-seg" role="tablist" aria-label="탐지 방향">
+        <button type="button" role="tab" class="seg-up" data-dir="up" aria-selected="true"><span class="emo">📈</span> ▲ 상승 <b id="cnt-up">0</b></button>
+        <button type="button" role="tab" class="seg-down" data-dir="down" aria-selected="false"><span class="emo">📉</span> ▼ 하락 <b id="cnt-down">0</b></button>
+      </div>
+      <input type="search" id="m-search" placeholder="종목명·코드 검색" aria-label="종목 검색">
+      <ul id="m-list" class="m-list"></ul>
+      <button type="button" id="m-more" class="btn m-more" hidden>더 보기</button>
+    </section>
+
+    <!-- 백테스트 -->
+    <section id="tab-bt" class="m-tab" aria-label="백테스트" hidden>
+      <h2 class="sec-title"><span class="emo">🧪</span> 백테스트 <small>탐지 이후 수익률</small></h2>
+      <div id="bt-root"></div>
+    </section>
+
+    <!-- 설정 -->
+    <section id="tab-set" class="m-tab" aria-label="설정" hidden>
+      <h2 class="sec-title"><span class="emo">🔧</span> 필터</h2>
+      <div class="m-filters">
+        <div class="field"><span class="lbl">시장</span>
+          <div class="pills" role="radiogroup" aria-label="시장">
+            <button type="button" class="pill" role="radio" data-market="ALL" aria-checked="true">전체</button>
+            <button type="button" class="pill" role="radio" data-market="KOSPI" aria-checked="false">KOSPI</button>
+            <button type="button" class="pill" role="radio" data-market="KOSDAQ" aria-checked="false">KOSDAQ</button>
+          </div></div>
+        <div class="field"><label for="mcap-min">시가총액 하한 (억 원)</label>
+          <input type="number" id="mcap-min" min="0" step="100" value="0" inputmode="numeric"></div>
+        <fieldset class="field toggles"><legend>제외</legend>
+          <label><input type="checkbox" id="ex-pref" checked> 우선주</label>
+          <label><input type="checkbox" id="ex-etf" checked> ETF·ETN·리츠</label>
+          <label><input type="checkbox" id="ex-spac" checked> 스팩</label>
+        </fieldset>
+      </div>
+      <h2 class="sec-title"><span class="emo">⚙️</span> 파라미터 <small>바꾸면 즉시 재계산</small></h2>
+      <div id="params-form" class="params-grid"></div>
+      <div class="params-actions">
+        <button type="button" id="params-reset" class="btn">기본값 복원</button>
+        <span id="calc-time" class="hint" aria-live="polite"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- 종목 상세 시트 -->
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-label="종목 상세" hidden>
+    <div class="sheet-bar">
+      <button type="button" id="sheet-close" class="icon-btn" aria-label="목록으로">‹</button>
+      <div class="sheet-title" id="sheet-title"></div>
+    </div>
+    <div class="sheet-body">
+      <div id="detail-head" class="detail-head"></div>
+      <div id="chart" class="chart" role="img" aria-label="일봉 차트"></div>
+      <ul class="legend" id="chart-legend"></ul>
+      <h3>기준선 상태</h3>
+      <table class="mini" id="line-table"></table>
+      <h3>점수 근거</h3>
+      <ul class="reasons" id="reasons"></ul>
+      <div class="warn-row" id="warn-row"></div>
+    </div>
+  </div>
+
+  <div class="m-disclaimer" role="contentinfo">과거 성과는 미래 수익을 보장하지 않습니다. 투자 판단의 책임은 이용자에게 있습니다.</div>
+  <nav class="m-tabs" aria-label="메뉴">
+    <button type="button" data-tab="scan" aria-selected="true"><span class="emo">✨</span><span>탐지</span></button>
+    <button type="button" data-tab="bt" aria-selected="false"><span class="emo">🧪</span><span>백테스트</span></button>
+    <button type="button" data-tab="set" aria-selected="false"><span class="emo">⚙️</span><span>설정</span></button>
+  </nav>
+</body>
+</html>
