@@ -72,3 +72,13 @@ export function chartRows(series, dates, from, to) {
   }
   return rows;
 }
+
+/** 목록·백테스트 공통 필터. f = {market, minMcap(원), exPref, exEtf, exSpac}. 제외 코드: P 우선주 · S 스팩 · E/N/R ETF·ETN·리츠 */
+export function passesFilter(it, f) {
+  if (f.market !== 'ALL' && it.market !== f.market) return false;
+  if (it.mcap < f.minMcap) return false;
+  if (f.exPref && it.ex.includes('P')) return false;
+  if (f.exSpac && it.ex.includes('S')) return false;
+  if (f.exEtf && /[ENR]/.test(it.ex)) return false;
+  return true;
+}

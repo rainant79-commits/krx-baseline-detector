@@ -266,3 +266,26 @@ test('기본 파라미터는 PRD 확정안', () => {
   assert.equal(DEFAULT_PARAMS.strong, 5);
   assert.deepEqual(DEFAULT_PARAMS.weights, { 20: 1.0, 60: 1.5, 120: 2.0, 240: 2.5 });
 });
+
+test('lite 모드: 라벨·기준선 상태를 생략해도 점수·등급·방향·이벤트 점수는 동일', () => {
+  const n = 300;
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+  const close = [100];
+  for (let i = 1; i < n; i++) close.push(close[i - 1] * (1 + (rnd() - 0.5) * 0.05));
+  const ma = (L) => close.map((_, i) => (i < L - 1 ? NaN : close.slice(i - L + 1, i + 1).reduce((a, b) => a + b, 0) / L));
+  const volume = close.map(() => 1000 + rnd() * 2000);
+  const va = volume.map((_, i) => (i < 20 ? NaN : volume.slice(i - 20, i).reduce((a, b) => a + b, 0) / 20));
+  const s = { close, high: close.map((c) => c * 1.01), low: close.map((c) => c * 0.99), volume, va, ma: { 20: ma(20), 60: ma(60), 120: ma(120), 240: ma(240) } };
+  let detected = 0;
+  for (let t = 245; t < n; t++) {
+    const full = evaluate(s, t), lite = evaluate(s, t, undefined, { lite: true });
+    assert.equal(lite.score, full.score, `t=${t}`);
+    assert.equal(lite.grade, full.grade);
+    assert.equal(lite.direction, full.direction);
+    assert.deepEqual(lite.events.map((e) => [e.key, e.points]), full.events.map((e) => [e.key, e.points]));
+    assert.equal(lite.lineStatus, null);
+    if (full.direction !== 'none') detected++;
+  }
+  assert.ok(detected > 0);
+});

@@ -48,7 +48,8 @@ python -m pipeline.run_all --mock     # collect → clean → features → build
 node scripts/scan_cli.mjs             # 최근일 탐지 수·상위 종목 (콘솔)
 node scripts/scan_cli.mjs --days 30   # 최근 30거래일 일별 탐지 수
 python -m pytest                      # Python 테스트
-node --test tests/                    # 엔진 테스트
+node --test tests/                    # 엔진·백테스트 테스트
+node scripts/bt_cli.mjs --hold 5      # 백테스트 결과·소요 시간 (콘솔)
 ```
 
 ## 로컬 확인 (화면)

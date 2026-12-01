@@ -53,9 +53,11 @@ const sign = (x) => (x > 0 ? '+' : '');
 
 /**
  * t일 기준 신호 평가. 평가 불가(종가 없음)면 null.
+ * opts.lite: 점수·등급 판정만 필요할 때(백테스트) 상태 라벨·기준선 상태·경고 문자열 생성을 건너뛴다. 점수는 동일.
  * @returns {{score,grade,direction,R,events,states,warnings,lineStatus,close,prevClose,changePct}|null}
  */
-export function evaluate(series, t, params) {
+export function evaluate(series, t, params, opts) {
+  const lite = !!(opts && opts.lite);
   const p = mergeParams(params);
   const { close, high, low, volume, va, ma } = series;
   const c = close[t];
@@ -74,7 +76,7 @@ export function evaluate(series, t, params) {
     total += points;
   };
 
-  for (const L of LINES) if (!fin(ma[L]?.[t])) warnings.push(`${L}일선 없음`);
+  if (!lite) for (const L of LINES) if (!fin(ma[L]?.[t])) warnings.push(`${L}일선 없음`);
 
   // A 기준선 돌파·이탈
   if (on('A')) {
@@ -131,18 +133,19 @@ export function evaluate(series, t, params) {
 
   // E 배열 (상태)
   if (on('E')) {
-    let nPlus = 0, nMinus = 0;
-    const parts = [];
+    let nPlus = 0, nMinus = 0, seen = 0;
+    const parts = lite ? null : [];
     for (const [s, l] of PAIRS) {
       const a = ma[s]?.[t], b = ma[l]?.[t];
       if (!fin(a) || !fin(b)) continue;
-      if (a > b) { nPlus++; parts.push(`${s}>${l}`); }
-      else if (a < b) { nMinus++; parts.push(`${s}<${l}`); }
-      else parts.push(`${s}=${l}`);
+      seen++;
+      if (a > b) { nPlus++; if (parts) parts.push(`${s}>${l}`); }
+      else if (a < b) { nMinus++; if (parts) parts.push(`${s}<${l}`); }
+      else if (parts) parts.push(`${s}=${l}`);
     }
-    if (parts.length) {
+    if (seen) {
       const pts = p.alignScale * (nPlus - nMinus);
-      states.push({ key: 'E', label: `배열 ${parts.join('·')}`, value: `정${nPlus}·역${nMinus}`, points: round2(pts) });
+      if (!lite) states.push({ key: 'E', label: `배열 ${parts.join('·')}`, value: `정${nPlus}·역${nMinus}`, points: round2(pts) });
       total += pts;
     }
   }
@@ -155,23 +158,26 @@ export function evaluate(series, t, params) {
       let pts = 0, label = '20·60일선 기울기 혼조';
       if (s20 > 0 && s60 > 0) { pts = p.stateSlopePoints; label = '20·60일선 기울기 모두 상승'; }
       else if (s20 < 0 && s60 < 0) { pts = -p.stateSlopePoints; label = '20·60일선 기울기 모두 하락'; }
-      states.push({ key: 'F', label, value: `${sign(s20)}${(s20 * 100).toFixed(2)}% / ${sign(s60)}${(s60 * 100).toFixed(2)}%`, points: round2(pts) });
+      if (!lite) states.push({ key: 'F', label, value: `${sign(s20)}${(s20 * 100).toFixed(2)}% / ${sign(s60)}${(s60 * 100).toFixed(2)}%`, points: round2(pts) });
       total += pts;
     }
   }
 
-  // G 이격도 (점수 없음, 경고 배지)
-  const lineStatus = {};
-  for (const L of LINES) {
-    const m = ma[L]?.[t];
-    if (!fin(m)) { lineStatus[L] = null; continue; }
-    const sl = slope(ma[L], t, p.slopeDays);
-    lineStatus[L] = { ma: m, above: c > m, slopeUp: fin(sl) ? sl > 0 : null, slope: sl, disparity: (c / m) * 100 };
-  }
-  if (on('G') && lineStatus[20]) {
-    const d = lineStatus[20].disparity;
-    if (d >= p.hot) warnings.push(`과열 (이격도 ${d.toFixed(1)})`);
-    else if (d <= p.cold) warnings.push(`침체 (이격도 ${d.toFixed(1)})`);
+  // G 이격도 (점수 없음, 경고 배지) + 기준선 상태표
+  let lineStatus = null;
+  if (!lite) {
+    lineStatus = {};
+    for (const L of LINES) {
+      const m = ma[L]?.[t];
+      if (!fin(m)) { lineStatus[L] = null; continue; }
+      const sl = slope(ma[L], t, p.slopeDays);
+      lineStatus[L] = { ma: m, above: c > m, slopeUp: fin(sl) ? sl > 0 : null, slope: sl, disparity: (c / m) * 100 };
+    }
+    if (on('G') && lineStatus[20]) {
+      const d = lineStatus[20].disparity;
+      if (d >= p.hot) warnings.push(`과열 (이격도 ${d.toFixed(1)})`);
+      else if (d <= p.cold) warnings.push(`침체 (이격도 ${d.toFixed(1)})`);
+    }
   }
 
   const raw = round6(total);
@@ -191,14 +197,14 @@ export function evaluate(series, t, params) {
  * 전 종목 스캔. universe: [{code,name,market,series,...}]
  * 거래정지(거래량 0)·평가 불가 종목은 제외한다.
  */
-export function scanAll(universe, t, params) {
+export function scanAll(universe, t, params, opts) {
   const p = mergeParams(params);
   const up = [], down = [];
   let total = 0, advancers = 0, decliners = 0;
   for (const item of universe) {
     const s = item.series;
     if (s.volume && s.volume[t] === 0) continue;
-    const ev = evaluate(s, t, p);
+    const ev = evaluate(s, t, p, opts);
     if (!ev) continue;
     total++;
     if (ev.changePct > 0) advancers++;

@@ -9,3 +9,4 @@ node_modules/
 .playwright-mcp/
 web/data/*
 !web/data/.gitkeep
+.vercel/

@@ -1,7 +1,8 @@
 // 화면 로직. 신호·점수 계산은 모두 engine.js 에 위임한다.
 import { scanAll, evaluate, detectionsOf, DEFAULT_PARAMS, mergeParams } from './engine.js';
-import { universeFromLatest, universeFromShards, expandSeries, chartRows } from './data.js';
+import { universeFromLatest, universeFromShards, expandSeries, chartRows, passesFilter } from './data.js';
 import { drawStockChart, MA_COLORS } from './chart.js';
+import { initBacktest } from './backtest-ui.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -154,14 +155,6 @@ function readFilters() {
     exPref: $('#ex-pref').checked, exEtf: $('#ex-etf').checked, exSpac: $('#ex-spac').checked,
   };
 }
-function passes(it, f) {
-  if (f.market !== 'ALL' && it.market !== f.market) return false;
-  if (it.mcap < f.minMcap) return false;
-  if (f.exPref && it.ex.includes('P')) return false;
-  if (f.exSpac && it.ex.includes('S')) return false;
-  if (f.exEtf && /[ENR]/.test(it.ex)) return false;
-  return true;
-}
 function currentUniverse() {
   if (state.full) return { items: state.full.items, t: state.dateIdx };
   if (state.dateIdx === state.meta.nDays - 1) return { items: state.latest.items, t: state.latest.t };
@@ -169,9 +162,12 @@ function currentUniverse() {
 }
 
 let recomputeTimer = 0;
-function scheduleRecompute() {
+let backtest = null;
+/** skipBacktest: 기준일 이동처럼 백테스트 결과에 영향 없는 변경은 백테스트를 다시 돌리지 않는다. */
+function scheduleRecompute(skipBacktest = false) {
   clearTimeout(recomputeTimer);
   recomputeTimer = setTimeout(recompute, 100);
+  if (skipBacktest !== true) backtest?.invalidate();
 }
 
 async function recompute() {
@@ -183,7 +179,7 @@ async function recompute() {
     u = currentUniverse();
   }
   const f = readFilters();
-  const items = u.items.filter((it) => passes(it, f));
+  const items = u.items.filter((it) => passesFilter(it, f));
   const t0 = performance.now();
   const res = scanAll(items, u.t, state.params);
   const ms = performance.now() - t0;
@@ -374,7 +370,7 @@ function setDate(idx) {
   state.dateIdx = Math.min(n - 1, Math.max(0, idx));
   $('#date-slider').value = state.dateIdx;
   $('#date-input').value = state.meta.dates[state.dateIdx];
-  scheduleRecompute();
+  scheduleRecompute(true);
 }
 function dateToIdx(iso) {
   const d = state.meta.dates;
@@ -395,7 +391,7 @@ function bindEvents() {
   $('#date-input').addEventListener('change', (e) => e.target.value && setDate(dateToIdx(e.target.value)));
   $('#date-prev').addEventListener('click', () => setDate(state.dateIdx - 1));
   $('#date-next').addEventListener('click', () => setDate(state.dateIdx + 1));
-  for (const id of ['market', 'mcap-min', 'ex-pref', 'ex-etf', 'ex-spac']) $(`#${id}`).addEventListener('input', scheduleRecompute);
+  for (const id of ['market', 'mcap-min', 'ex-pref', 'ex-etf', 'ex-spac']) $(`#${id}`).addEventListener('input', () => scheduleRecompute());
   $('#params-form').addEventListener('input', onParamInput);
   $('#params-reset').addEventListener('click', () => {
     state.params = clone(DEFAULT_PARAMS);
@@ -450,6 +446,7 @@ async function init() {
   slider.value = state.dateIdx;
   di.value = m.dates[state.dateIdx];
   clearStatus();
+  backtest = initBacktest({ root: $('#bt-root'), getParams: () => state.params, getFilters: readFilters });
   await recompute();
   window.__ready = true;
 }
