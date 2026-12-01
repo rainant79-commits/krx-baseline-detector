@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>KRX 기준선 탐지 PoC</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2327406b'/%3E%3Cpath d='M3 11l3-4 3 2 4-5' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <!-- 차트: TradingView Lightweight Charts (버전 고정) -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap hero-in">
+      <div class="logo" role="img" aria-label="KRX 기준선 탐지 PoC">
+        <span class="fan" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <h1 class="logo-text" aria-hidden="true"><span class="l-krx">KRX</span><span class="l-sig">탐지</span></h1>
+      </div>
+      <div class="hero-side">
+        <div class="ribbon">기준선 PoC</div>
+        <p class="meta" id="meta-line">데이터 불러오는 중…</p>
+      </div>
+      <span id="source-badge" class="badge-source" hidden></span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- 1. 컨트롤 -->
+    <section class="card controls" aria-label="조건">
+      <div class="field date-field">
+        <label for="date-input">기준일</label>
+        <div class="date-row">
+          <button type="button" id="date-prev" class="icon-btn" aria-label="이전 거래일">◀</button>
+          <input type="date" id="date-input">
+          <button type="button" id="date-next" class="icon-btn" aria-label="다음 거래일">▶</button>
+          <input type="range" id="date-slider" min="0" max="0" value="0" aria-label="기준일 슬라이더">
+        </div>
+      </div>
+      <div class="field">
+        <label for="market">시장</label>
+        <select id="market">
+          <option value="ALL">전체</option>
+          <option value="KOSPI">KOSPI</option>
+          <option value="KOSDAQ">KOSDAQ</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="mcap-min">시가총액 하한 (억 원)</label>
+        <input type="number" id="mcap-min" min="0" step="100" value="0" inputmode="numeric">
+      </div>
+      <fieldset class="field toggles toggles-field">
+        <legend>제외</legend>
+        <label><input type="checkbox" id="ex-pref" checked> 우선주</label>
+        <label><input type="checkbox" id="ex-etf" checked> ETF·ETN·리츠</label>
+        <label><input type="checkbox" id="ex-spac" checked> 스팩</label>
+      </fieldset>
+    </section>
+
+    <!-- 파라미터 패널 -->
+    <details class="card params" id="params-panel">
+      <summary><span class="emo">⚙️</span> 파라미터 설정 <span class="hint">신호 on/off · 가중치 · 임계값 (바꾸면 즉시 재계산)</span></summary>
+      <div id="params-form" class="params-grid"></div>
+      <div class="params-actions">
+        <button type="button" id="params-reset" class="btn">기본값 복원</button>
+        <span id="calc-time" class="hint" aria-live="polite"></span>
+      </div>
+    </details>
+
+    <div id="status" class="status" role="status" hidden></div>
+
+    <!-- 2. 요약 -->
+    <section class="summary" id="summary" aria-label="요약 지표">
+      <div class="stat up"><span class="k">상승 탐지</span><span class="v" id="s-up">–</span><span class="sub" id="s-up-sub"></span></div>
+      <div class="stat down"><span class="k">하락 탐지</span><span class="v" id="s-down">–</span><span class="sub" id="s-down-sub"></span></div>
+      <div class="stat" title="ADR = 전일 대비 상승 종목 수 ÷ 하락 종목 수 × 100 (대상 종목 전체 기준)">
+        <span class="k">상승·하락 종목 비율 (ADR)</span><span class="v" id="s-adr">–</span><span class="sub" id="s-adr-sub"></span>
+      </div>
+      <div class="stat hl"><span class="k">강 등급</span><span class="v" id="s-strong">–</span><span class="sub" id="s-strong-sub"></span></div>
+    </section>
+
+    <!-- 3. 탐지 목록 -->
+    <section class="lists" id="lists" aria-label="탐지 목록">
+      <div class="card list up" id="list-up">
+        <div class="list-head">
+          <h2><span class="emo">📈</span><span>▲ 상승 탐지</span> <small id="cnt-up"></small></h2>
+          <input type="search" class="search" data-list="up" placeholder="종목명·코드 검색" aria-label="상승 목록 검색">
+        </div>
+        <div class="table-wrap"><table class="grid" data-list="up"></table></div>
+      </div>
+      <div class="card list down" id="list-down">
+        <div class="list-head">
+          <h2><span class="emo">📉</span><span>▼ 하락 탐지</span> <small id="cnt-down"></small></h2>
+          <input type="search" class="search" data-list="down" placeholder="종목명·코드 검색" aria-label="하락 목록 검색">
+        </div>
+        <div class="table-wrap"><table class="grid" data-list="down"></table></div>
+      </div>
+    </section>
+
+    <!-- 4. 종목 상세 -->
+    <section class="card detail" id="detail" aria-label="종목 상세">
+      <h2 class="sec-title"><span class="emo">🔎</span> 종목 상세</h2>
+      <div id="detail-empty" class="empty">목록에서 종목을 선택하면 차트와 탐지 근거가 표시됩니다.</div>
+      <div id="detail-body" hidden>
+        <div class="detail-head" id="detail-head"></div>
+        <div class="detail-grid">
+          <div class="chart-col">
+            <div id="chart" class="chart" role="img" aria-label="일봉 차트"></div>
+            <ul class="legend" id="chart-legend"></ul>
+          </div>
+          <div class="side-col">
+            <h3>기준선 상태</h3>
+            <table class="mini" id="line-table"></table>
+            <h3>점수 근거</h3>
+            <ul class="reasons" id="reasons"></ul>
+            <div class="warn-row" id="warn-row"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 백테스트 (Stage 7에서 채움) -->
+    <section class="card" id="backtest" aria-label="백테스트">
+      <h2 class="sec-title"><span class="emo">🧪</span> 백테스트</h2>
+      <p class="empty">백테스트 영역은 다음 단계에서 제공됩니다.</p>
+    </section>
+  </main>
+
+  <footer class="disclaimer" role="contentinfo">
+    <div class="wrap">과거 성과는 미래 수익을 보장하지 않습니다. 투자 판단의 책임은 이용자에게 있습니다.</div>
+  </footer>
+</body>
+</html>

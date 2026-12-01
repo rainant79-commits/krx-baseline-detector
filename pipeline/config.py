@@ -66,3 +66,63 @@ PRICE_LIMIT = 0.30                   # 가격제한폭 ±30%
 # 월-일 고정 휴장일(대체공휴일 등 변동 휴일은 모의 데이터이므로 생략)
 MOCK_FIXED_HOLIDAYS = ("01-01", "03-01", "05-05", "06-06", "08-15",
                        "10-03", "10-09", "12-25")
+
+# ── KRX Open API (Stage 2) ──────────────────────────────────────────────
+# ⚠ 아래 엔드포인트·헤더·파라미터·필드명은 모두 "확인 필요" 기본값이다.
+#   공식 문서(openapi.krx.co.kr)로 검증하기 전에는 실데이터 결과를 신뢰하지 말 것.
+#   점검 목록: docs/decisions.md 'KRX Open API 확인 필요 항목'
+KRX_API_KEY_ENV = "KRX_API_KEY"
+KRX_BASE_URL = "https://data-dbg.krx.co.kr/svc/apis"                 # 확인 필요
+KRX_ENDPOINTS = {                                                    # 확인 필요
+    "KOSPI": f"{KRX_BASE_URL}/sto/stk_bydd_trd",
+    "KOSDAQ": f"{KRX_BASE_URL}/sto/ksq_bydd_trd",
+}
+KRX_AUTH_HEADER = "AUTH_KEY"                                         # 확인 필요
+KRX_DATE_PARAM = "basDd"                                             # 확인 필요
+KRX_DATE_FORMAT = "%Y%m%d"                                           # 확인 필요
+KRX_RESPONSE_LIST_KEY = "OutBlock_1"                                 # 확인 필요
+FIELD_MAP = {                                                        # 확인 필요: API 필드 → 표준 필드
+    "BAS_DD": "date",
+    "ISU_CD": "code",
+    "ISU_NM": "name",
+    "TDD_OPNPRC": "open",
+    "TDD_HGPRC": "high",
+    "TDD_LWPRC": "low",
+    "TDD_CLSPRC": "close",
+    "ACC_TRDVOL": "volume",
+    "ACC_TRDVAL": "value",
+    "MKTCAP": "mcap",
+    "LIST_SHRS": "listed_shares",
+}
+REQUEST_TIMEOUT_SEC = 30
+REQUEST_DELAY_SEC = 0.3          # 요청 간 지연
+RETRY_MAX = 3                    # 재시도 횟수(지수 백오프)
+RETRY_BASE_SEC = 1.0
+DAILY_LIMIT = 10_000             # 확인 필요: 일 호출 한도(HTTP 요청 수 기준 카운트)
+
+# ── 정제 (Stage 3) ──────────────────────────────────────────────────────
+CLEAN_OHLCV_PATH = DATA_CLEAN / "ohlcv_clean.parquet"
+CORPORATE_ACTIONS_PATH = DATA_CLEAN / "corporate_actions.csv"
+FEATURES_PATH = DATA_CLEAN / "features.parquet"
+MIN_SHARE_CHANGE = 0.05          # 상장주식수 변화율이 이보다 작으면 이벤트로 보지 않음
+ADJUST_TOL = 0.25                # |종가갭×주식수비 − 1| 허용치 (일일 등락·제한폭 고려)
+ADJUST_GAP_SHARE = 0.6           # 가격 갭이 주식수 변화의 최소 이 비율만큼 반대로 움직여야 조정
+LIMIT_MOVE = 0.295               # 상·하한가 플래그 (전일 대비)
+# 유니버스 제외 규칙 — 불확실하므로 decisions.md 참고, 실데이터에서 검증 필요
+PREFERRED_CODE_REGEX = r"[^0]$"                     # 보통주는 코드 끝자리 0
+PREFERRED_NAME_REGEX = r"우(?:B|C|\(전환\))?$"
+SPAC_NAME_REGEX = r"스팩|SPAC"
+ETF_NAME_REGEX = (r"^(?:KODEX|TIGER|KBSTAR|ARIRANG|KOSEF|HANARO|SOL|ACE|PLUS|RISE|"
+                  r"TIMEFOLIO|WOORI|KIWOOM|1Q|HK|마이티|파워|히어로즈|FOCUS)\s")
+ETN_NAME_REGEX = r"ETN|\(H\)"
+REIT_NAME_REGEX = r"리츠|REIT"
+
+RAW_DAILY_DIR = DATA_RAW / "daily"
+RAW_COMBINED_PATH = DATA_RAW / "ohlcv_raw.parquet"
+RAW_CALL_COUNTER_PATH = DATA_RAW / "_call_counter.json"
+
+# ── 스냅샷 (Stage 5) ────────────────────────────────────────────────────
+SNAPSHOT_VERSION = "0.1.0"
+SNAPSHOT_SHARD_SIZE = 50         # 종목 상세·백테스트용 지연 로드 묶음 크기
+SNAPSHOT_LATEST_DAYS = 7         # 최근일 탐지에 필요한 최소 일수 (t-6 ~ t)
+SNAPSHOT_FIRST_LOAD_MAX_BYTES = 3 * 1024 * 1024
